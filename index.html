@@ -1,0 +1,55 @@
+module.exports = async (req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+  if (req.method === "OPTIONS") return res.status(200).end();
+  if (req.method !== "POST") return res.status(405).json({ error: "Method not allowed" });
+
+  const { company } = req.body || {};
+  if (!company) return res.status(400).json({ error: "company required" });
+
+  const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
+  if (!ANTHROPIC_API_KEY) return res.status(500).json({ error: "API key not configured" });
+
+  const statusMap = {
+    iflas: "iflas başvurusu yaptığı",
+    konkordato: "konkordato talep ettiği",
+    takip: "icra takibine maruz kaldığı",
+    normal: "finansal durumu hakkında kamuya açıklama yaptığı"
+  };
+
+  const prompt = `${company.name} (${company.ticker}) şirketi hakkında KAP'ta ${statusMap[company.status] || "duyuru yaptığı"} varsayımıyla araştırma raporu yaz. Sektör: ${company.sector}. Tarihler 2023-2024 dönemi olsun.`;
+
+  try {
+    const fetch = require("node-fetch");
+    const response = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": ANTHROPIC_API_KEY,
+        "anthropic-version": "2023-06-01"
+      },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-20250514",
+        max_tokens: 1000,
+        system: `Sen KAP (Kamuyu Aydınlatma Platformu) verilerini analiz eden bir araştırma uzmanısın.
+Raporu MUTLAKA şu bölümlerle Türkçe yaz (başlık satırları ### ile):
+### Şirket Bilgisi
+### İflas/Konkordato Gerekçesi
+### Sürecin Seyri
+### Finansal Sonuçlar
+### Yatırımcı Etkileri
+### KAP Açıklama Tarihleri ve Kaynaklar
+Her bölüm 2-4 cümle. Sadece bu yapıda yaz.`,
+        messages: [{ role: "user", content: prompt }]
+      })
+    });
+
+    const data = await response.json();
+    const text = (data.content || []).filter(b => b.type === "text").map(b => b.text).join("\n");
+    res.status(200).json({ success: true, report: text });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+};
